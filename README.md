@@ -3,6 +3,10 @@
 A small mod for [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) that marks every
 hidden item you have not picked up yet with a blinking sparkle on the overworld.
 
+<p align="center">
+  <img src=".github/assets/demo.gif" width="406" alt="A blinking sparkle marking a hidden item on a tree tile in Pokémon Yellow">
+</p>
+
 *Versión en español más abajo.*
 
 ## What it does
