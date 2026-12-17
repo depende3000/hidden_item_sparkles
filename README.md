@@ -30,10 +30,14 @@ Supports Pokémon **Red, Blue and Yellow** (Gen 1).
 | **SHOW HIDDEN ITEMS** | Turn the mod's markers on or off (mod manager, F10) |
 | **HIDDEN COINS TOO** | Also mark hidden Game Corner coins |
 
-## Limitations
+## Views
 
-The sparkles are drawn in the normal **2D view** only. With the engine's TILT view or a 3D
-world mod (such as Dramaless Shape) active, they are not shown.
+- **2D view:** the sparkle sits on the item's tile and is colored with the map's palette.
+- **TILT view:** the sparkle lies flat on the tilted ground, like the game's dust and Cut effects.
+- **3D world mods** (render pipelines such as Dramaless Shape): the sparkle is drawn through the
+  hook the engine gives 3D mods for its own field effects, anchored at the item's tile by the
+  3D camera. It is drawn on top of the scene, so it stays visible behind trees and walls.
+  A 3D mod that does not use that hook will not show the sparkles.
 
 ## Install
 
@@ -48,7 +52,7 @@ release is published.
 
 ## Permissions
 
-`engine_internals`: the mod wraps the overworld's world draw to add the markers, and the
+`engine_internals`: the mod wraps the overworld's world draw and the 3D field-effects hook to add the markers, and the
 game's key handler for the **H** toggle. It does not use the network or the file system.
 
 ---
@@ -67,7 +71,9 @@ destello parpadeante cada **objeto oculto** que aún no has recogido.
 **Controles:** **H** oculta o muestra los destellos mientras caminas. En el gestor de mods
 (F10): **SHOW HIDDEN ITEMS** y **HIDDEN COINS TOO**.
 
-**Limitación:** solo se dibuja en la **vista 2D** normal, no con TILT ni con mods 3D.
+**Vistas:** funciona en la **vista 2D**, en la vista **TILT** (el destello queda sobre el suelo
+inclinado) y con **mods 3D** como Dramaless Shape (se dibuja encima de la escena, así que se ve
+aunque haya árboles o paredes delante).
 
 **Instalación:** descarga el `.zip` de
 [Releases](https://github.com/depende3000/hidden_item_sparkles/releases), extráelo en

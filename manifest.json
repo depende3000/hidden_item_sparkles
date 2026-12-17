@@ -1,19 +1,23 @@
 {
   "id": "hidden_item_sparkles",
   "name": "Hidden Item Sparkles",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 2,
   "entry": "main.lua",
   "profile": "content",
   "category": "QOL",
-  "games": ["gen1"],
+  "games": [
+    "gen1"
+  ],
   "game_version": ">=0.1.37 <2.0.0",
   "priority": 120,
   "dependencies": [],
   "optional_dependencies": [],
   "conflicts": [],
-  "permissions": ["engine_internals"],
+  "permissions": [
+    "engine_internals"
+  ],
   "affects_link": false,
   "github": "depende3000/hidden_item_sparkles",
-  "description": "Marks every hidden item you have not picked up yet with a blinking sparkle on the overworld (2D view). Optional: hidden Game Corner coins. Press H to hide or show the sparkles."
+  "description": "Marks every hidden item you have not picked up yet with a blinking sparkle on the overworld, in the 2D view, the TILT view and 3D world mods such as Dramaless Shape. Optional: hidden Game Corner coins. Press H to hide or show the sparkles."
 }

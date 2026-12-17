@@ -7,11 +7,15 @@
 --   Game.save.hiddenTaken["<mapId>_<x>_<y>"] = true once collected
 -- and never changes the save, collision, items or scripts.
 --
--- It draws at the end of OverworldState:drawWorld(), inside the world pass,
--- so the marker sits on the ground under dialog boxes and menus and is
--- colored by the game's palette like everything else on the map. Only the
--- flat 2D view is supported: with TILT on or a 3D world pipeline active
--- (e.g. Dramaless Shape) the sparkles are simply not drawn.
+-- Three views, one marker:
+--   flat 2D  drawn at the end of OverworldState:drawWorld(), into the world
+--            canvas, so the game's palette colors it like everything else.
+--   TILT     the same draw: when drawWorld returns the engine has switched
+--            back to the ground canvas, which it then projects as the tilted
+--            floor, so the sparkle lies on the ground like dust or Cut.
+--   3D mods  (render pipelines such as Dramaless Shape) added to ctx.drawFx,
+--            the hook the engine gives pipelines for its own field effects,
+--            so the sparkle is anchored through the pipeline's own camera.
 
 return function(mod)
   mod.options:define({
@@ -25,12 +29,12 @@ return function(mod)
   local OverworldState = require("src.world.OverworldController")
   local PaletteFX = require("src.render.PaletteFX")
   local Pipelines = require("src.render.Pipelines")
-  local Tilt = require("src.render.Tilt")
 
   local HOTKEY = "h"
   local CELL = 16
   local hiddenForSession = false
   local failed = false
+  local pipelineDrew = false   -- did a 3D pipeline render this frame's world?
 
   -- ------- the sparkle: two 7x7 frames, B = outline, W = core
   local function compile(rows)
@@ -65,9 +69,9 @@ return function(mod)
   local SIZE = 7
   local INSET = math.floor((CELL - SIZE) / 2)
 
-  -- DMG-shade colors for the modes that run the world through the shade
-  -- remap (it reads the red channel: white -> lightest, black -> darkest);
-  -- real colors for the modes that keep true color (ADVANCED).
+  -- DMG-shade colors for anything the game will palette-map (its shade remap
+  -- reads the red channel: white -> lightest, black -> darkest); real colors
+  -- where the world keeps true color (ADVANCED).
   local DMG = { W = { 1, 1, 1, 1 }, B = { 0, 0, 0, 1 } }
   local GOLD = { W = { 1, 0.96, 0.55, 1 }, B = { 0.45, 0.25, 0.05, 1 } }
 
@@ -77,6 +81,18 @@ return function(mod)
     return ok and honors == true
   end
 
+  local function frame()
+    return (math.floor(love.timer.getTime() * 2.5) % 2 == 0) and BIG or SMALL
+  end
+
+  local function stamp(pattern, palette, x, y)
+    for _, p in ipairs(pattern) do
+      love.graphics.setColor(palette[p[3]])
+      love.graphics.rectangle("fill", x + p[1], y + p[2], 1, 1)
+    end
+  end
+
+  -- ------- which cells to mark, in current-map world pixels
   local function collect(field, mapId, includeCoins, taken, ox, oy, out)
     local lists = { field.hiddenItems and field.hiddenItems[mapId] }
     if includeCoins then lists[2] = field.hiddenCoins and field.hiddenCoins[mapId] end
@@ -91,69 +107,138 @@ return function(mod)
     end
   end
 
-  local function drawMarkers(state)
-    if hiddenForSession or mod.options:get("enabled") == false then return end
-    if Pipelines.worldPipeline() or Tilt.active() then return end
+  -- every uncollected spot on this map and the connected maps drawn with it;
+  -- nil when nothing should be drawn at all
+  local function spotsFor(state)
+    if hiddenForSession or mod.options:get("enabled") == false then return nil end
     local data, save = Game.data, Game.save
     local field = data and data.field
-    local map, cam = state.map, state.camera
-    if not (field and save and map and map.id and cam and Game.renderer) then return end
+    local map = state and state.map
+    if not (field and save and map and map.id and state.camera) then return nil end
     -- a battle drawn over the map (BATTLE BG "world") is not the overworld
     if Game.stack and Game.worldBgBattleInStack
-       and Game.worldBgBattleInStack(Game.stack) then return end
-
+       and Game.worldBgBattleInStack(Game.stack) then return nil end
     local taken = save.hiddenTaken or {}
     local includeCoins = mod.options:get("coins") ~= false
     local spots = {}
-    collect(field, map.id, includeCoins, taken, -cam.x, -cam.y, spots)
-    -- connected maps visible across a route seam are drawn at their offset
+    collect(field, map.id, includeCoins, taken, 0, 0, spots)
+    -- connected maps visible across a route seam sit at their offset
     for _, nb in ipairs(state.neighbors or {}) do
       if nb.map and nb.map.id then
-        collect(field, nb.map.id, includeCoins, taken,
-                (nb.ox or 0) - cam.x, (nb.oy or 0) - cam.y, spots)
+        collect(field, nb.map.id, includeCoins, taken, nb.ox or 0, nb.oy or 0, spots)
       end
     end
-    if #spots == 0 then return end
+    if #spots == 0 then return nil end
+    return spots
+  end
 
-    local vw, vh = Game.renderer:worldViewSize()
-    local frame = (math.floor(love.timer.getTime() * 2.5) % 2 == 0) and BIG or SMALL
-    local trueColor = trueColorWorld()
-    local palette = trueColor and GOLD or DMG
-
+  -- run a draw with color and shader restored afterwards, whatever happens
+  local function guarded(fn)
     local r, g, b, a = love.graphics.getColor()
     local shader = love.graphics.getShader()
-    if shader then love.graphics.setShader() end
-    local ok, err = pcall(function()
+    local ok, err = pcall(fn)
+    love.graphics.setColor(r, g, b, a)
+    love.graphics.setShader(shader)
+    if not ok then error(err, 0) end
+  end
+
+  -- ------- flat 2D and TILT: into the world (ground) canvas
+  local function drawFlat(state)
+    local spots = spotsFor(state)
+    if not spots or not Game.renderer then return end
+    local cam = state.camera
+    local vw, vh = Game.renderer:worldViewSize()
+    local pattern = frame()
+    local trueColor = trueColorWorld()
+    local palette = trueColor and GOLD or DMG
+    guarded(function()
+      love.graphics.setShader()
       for i = 1, #spots, 2 do
-        local x = math.floor(spots[i]) + INSET
-        local y = math.floor(spots[i + 1]) + INSET
+        local x = math.floor(spots[i] - cam.x) + INSET
+        local y = math.floor(spots[i + 1] - cam.y) + INSET
         if x > -CELL and y > -CELL and x < vw and y < vh then
           if trueColor and PaletteFX.markTrueColor then
             PaletteFX.markTrueColor(x, y, SIZE, SIZE)
           end
-          for _, p in ipairs(frame) do
-            love.graphics.setColor(palette[p[3]])
-            love.graphics.rectangle("fill", x + p[1], y + p[2], 1, 1)
-          end
+          stamp(pattern, palette, x, y)
         end
       end
     end)
-    love.graphics.setColor(r, g, b, a)
-    if shader then love.graphics.setShader(shader) end
-    if not ok then error(err, 0) end
   end
 
-  -- ------- draw hook (idempotent across hot reloads)
+  -- ------- 3D pipelines: projected like the engine's own field FX
+  -- project(wx, wy) maps a world point to canvas pixels (nil behind the
+  -- camera); scale is canvas pixels per world pixel. Mirrors ctx.drawFx's own
+  -- `at` helper: the flat draw is slid from its cell centre onto the
+  -- projected point and kept at its authored, unscaled-by-depth size.
+  local function drawProjected(ctx, project, scale)
+    local state = ctx.state
+    local spots = spotsFor(state)
+    if not spots then return end
+    scale = scale or ctx.scale or 1
+    local colors = type(ctx.spriteColors) == "function" and ctx.spriteColors() or nil
+    local shader = colors and PaletteFX.shader and PaletteFX.shader() or nil
+    local palette = shader and DMG or GOLD
+    local pattern = frame()
+    local mirror = OverworldState.withOverrideMirror or function(f) return f() end
+    guarded(function()
+      if shader then
+        PaletteFX.sendColors(shader, colors)
+        love.graphics.setShader(shader)
+      else
+        love.graphics.setShader()
+      end
+      mirror(function()
+        for i = 1, #spots, 2 do
+          local cx, cy = spots[i] + CELL / 2, spots[i + 1] + CELL / 2
+          local sx, sy = project(cx, cy)
+          if sx then
+            love.graphics.push()
+            love.graphics.scale(scale, scale)
+            love.graphics.translate(sx / scale - SIZE / 2, sy / scale - SIZE / 2)
+            stamp(pattern, palette, 0, 0)
+            love.graphics.pop()
+          end
+        end
+      end)
+    end)
+  end
+
+  local function report(err)
+    failed = true   -- never take the frame down; log once and stand aside
+    mod.log:error("sparkles disabled after a draw error: %s", tostring(err))
+  end
+
+  -- ------- hooks (idempotent across hot reloads)
   local originalDrawWorld = OverworldState.__hiddenSparklesDrawWorld or OverworldState.drawWorld
   OverworldState.__hiddenSparklesDrawWorld = originalDrawWorld
   OverworldState.drawWorld = function(self, ...)
+    pipelineDrew = false
     originalDrawWorld(self, ...)
-    if failed then return end
-    local ok, err = pcall(drawMarkers, self)
-    if not ok then
-      failed = true   -- never take the frame down; log once and stand aside
-      mod.log:error("sparkles disabled after a draw error: %s", tostring(err))
+    -- when a pipeline rendered the world it drew the sparkles through
+    -- drawFx; when it declined the frame the engine fell back to flat/tilt
+    if failed or pipelineDrew then return end
+    local ok, err = pcall(drawFlat, self)
+    if not ok then report(err) end
+  end
+
+  local originalPipelineDraw = Pipelines.__hiddenSparklesDrawWorld or Pipelines.drawWorld
+  Pipelines.__hiddenSparklesDrawWorld = originalPipelineDraw
+  Pipelines.drawWorld = function(id, ctx, ...)
+    if type(ctx) == "table" and type(ctx.drawFx) == "function" then
+      local innerDrawFx = ctx.drawFx
+      ctx.drawFx = function(project, scale, ...)
+        local result = innerDrawFx(project, scale, ...)
+        if not failed and type(project) == "function" then
+          local ok, err = pcall(drawProjected, ctx, project, scale)
+          if not ok then report(err) end
+        end
+        return result
+      end
     end
+    local canvas = originalPipelineDraw(id, ctx, ...)
+    if canvas ~= nil then pipelineDrew = true end
+    return canvas
   end
 
   -- ------- H: hide/show for this session (free-roam overworld only)
